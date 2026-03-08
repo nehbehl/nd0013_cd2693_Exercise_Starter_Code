@@ -34,6 +34,7 @@ using namespace std;
 #include <pcl/registration/icp.h>
 #include <pcl/registration/ndt.h>
 #include <pcl/console/time.h>   // TicToc
+#include <pcl/common/transforms.h>
 
 PointCloudT pclCloud;
 cc::Vehicle::Control control;
@@ -200,16 +201,44 @@ int main(){
 		if(!new_scan){
 			
 			new_scan = true;
-			// TODO: (Filter scan using voxel filter)
+			// Filter scan using voxel filter
+			cloudFiltered->clear();
+			pcl::VoxelGrid<PointT> voxelFilter;
+			voxelFilter.setInputCloud(scanCloud);
+			voxelFilter.setLeafSize(0.35f, 0.35f, 0.35f);
+			voxelFilter.filter(*cloudFiltered);
 
-			// TODO: Find pose transform by using ICP or NDT matching
-			//pose = ....
+			// Find pose transform by using ICP matching
+			PointCloudT::Ptr alignedScan(new PointCloudT);
+			pcl::IterativeClosestPoint<PointT, PointT> icp;
+			icp.setInputSource(cloudFiltered);
+			icp.setInputTarget(mapCloud);
+			icp.setMaxCorrespondenceDistance(2.0);
+			icp.setMaximumIterations(40);
+			icp.setTransformationEpsilon(1e-6);
+			icp.setEuclideanFitnessEpsilon(1e-4);
 
-			// TODO: Transform scan so it aligns with ego's actual pose and render that scan
+			Eigen::Matrix4f initialGuess = transform3D(
+				pose.rotation.yaw,
+				pose.rotation.pitch,
+				pose.rotation.roll,
+				pose.position.x,
+				pose.position.y,
+				pose.position.z).cast<float>();
+
+			icp.align(*alignedScan, initialGuess);
+
+			if(icp.hasConverged()){
+				pose = getPose(icp.getFinalTransformation().cast<double>());
+			}
+			else{
+				pcl::transformPointCloud(*cloudFiltered, *alignedScan, initialGuess);
+			}
+
+			// Render aligned scan in map frame
 
 			viewer->removePointCloud("scan");
-			// TODO: Change `scanCloud` below to your transformed scan
-			renderPointCloud(viewer, scanCloud, "scan", Color(1,0,0) );
+			renderPointCloud(viewer, alignedScan, "scan", Color(1,0,0) );
 
 			viewer->removeAllShapes();
 			drawCar(pose, 1,  Color(0,1,0), 0.35, viewer);
